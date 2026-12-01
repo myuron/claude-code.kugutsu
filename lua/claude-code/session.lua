@@ -9,11 +9,14 @@ Session.__index = Session
 local AGENT_KIND = "Claude Code"
 local STDERR_LINES = 20
 
+-- `initialize` does not list the permission modes, so they are fixed here. Auto mode depends on
+-- the model (`supportsAutoMode` in `initialize`) and is added by `Session:modes()`.
 local MODES = {
   { value = "default", label = "Ask before edits" },
   { value = "acceptEdits", label = "Edit automatically" },
   { value = "plan", label = "Plan mode" },
 }
+local AUTO_MODE = { value = "auto", label = "Auto mode" }
 
 local function home()
   return os.getenv("HOME")
@@ -159,6 +162,18 @@ local function with_selected(options, selected)
   return copy
 end
 
+-- The permission modes the selected model offers.
+function Session:modes()
+  for _, model in ipairs(self.models or {}) do
+    if model.value == self.model and model.auto_mode then
+      local modes = { table.unpack(MODES) }
+      modes[#modes + 1] = AUTO_MODE
+      return modes
+    end
+  end
+  return MODES
+end
+
 function Session:dropdowns()
   if self.closed then
     return
@@ -168,7 +183,7 @@ function Session:dropdowns()
       id = "mode",
       selected = self.mode,
       cycle_key = "shift-tab",
-      options = with_selected(MODES, self.mode),
+      options = with_selected(self:modes(), self.mode),
     },
   }
   if self.models and #self.models > 0 then
@@ -312,6 +327,7 @@ function Session:on_initialize(response)
       models[#models + 1] = {
         value = model.value,
         label = transcript.first_line(model.displayName) or model.value,
+        auto_mode = model.supportsAutoMode == true,
       }
     end
   end
@@ -538,6 +554,8 @@ function Session:select(id, value)
   elseif id == "model" then
     local old = self.model
     self.model = value
+    -- Auto mode depends on the model.
+    self:dropdowns()
     -- "default" means the model Claude Code picks: sent without a name.
     local request = { subtype = "set_model" }
     if value ~= "default" then

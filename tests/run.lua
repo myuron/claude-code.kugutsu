@@ -322,7 +322,7 @@ local function open(opts)
       response = {
         commands = { { name = "compact", description = "Clear history\nbut keep a summary" } },
         models = {
-          { value = "default", displayName = "Default" },
+          { value = "default", displayName = "Default", supportsAutoMode = true },
           { value = "sonnet", displayName = "Sonnet" },
         },
         current_permission_mode = "default",
@@ -430,6 +430,25 @@ test("initialize fills / completions and the dropdowns", function()
   eq(view.dropdowns[2].id, "model", "model dropdown")
   eq(view.dropdowns[2].selected, "default", "model selected")
   eq(view.dropdowns[1].cycle_key, "shift-tab", "mode cycles with shift-tab")
+end)
+
+test("auto mode is offered only for models that support it", function()
+  local _, view = open()
+  local function offers_auto()
+    for _, option in ipairs(view.dropdowns[1].options) do
+      if option.value == "auto" then
+        return true
+      end
+    end
+    return false
+  end
+  assert(offers_auto(), "default model offers auto mode")
+  view.opts.on_select("model", "sonnet")
+  assert(not offers_auto(), "sonnet does not")
+  view.opts.on_select("model", "default")
+  assert(offers_auto(), "back again")
+  view.opts.on_select("mode", "auto")
+  eq(last_sent().request.mode, "auto", "auto mode request")
 end)
 
 test("submit appends the message, sends it with mentions and reports working", function()
