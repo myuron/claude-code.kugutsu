@@ -178,15 +178,26 @@ function View:set_completions(trigger, items)
   self.completions[trigger] = items
 end
 
+local DROPDOWN_KEYS = { id = true, options = true, selected = true, key = true, cycle_key = true }
+local OPTION_KEYS = { value = true, label = true }
+
 function View:set_dropdowns(dropdowns)
   local ids, keys = {}, {}
   for _, dropdown in ipairs(dropdowns or {}) do
     no_newline(dropdown.id, "dropdown.id")
     assert(not ids[dropdown.id], "dropdown id repeats")
     ids[dropdown.id] = true
+    for key in pairs(dropdown) do
+      assert(DROPDOWN_KEYS[key], "dropdown: unknown key " .. tostring(key))
+    end
     assert(#dropdown.options >= 1, "dropdown needs options")
     local values, found = {}, dropdown.selected == nil
     for _, option in ipairs(dropdown.options) do
+      if type(option) == "table" then
+        for key in pairs(option) do
+          assert(OPTION_KEYS[key], "dropdown option: unknown key " .. tostring(key))
+        end
+      end
       local value = type(option) == "table" and option.value or option
       no_newline(value, "dropdown option value")
       assert(not values[value], "dropdown value repeats: " .. value)
