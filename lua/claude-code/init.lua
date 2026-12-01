@@ -11,7 +11,7 @@ local DEFAULTS = {
   -- Model and permission mode a session starts with (nil: Claude Code's defaults).
   model = nil,
   permission_mode = nil,
-  -- Working directory of new sessions (nil: Kugutsu's working directory).
+  -- Working directory of new sessions (nil: the active pane's, else Kugutsu's working directory).
   cwd = nil,
   -- Tab title.
   title = "Claude Code",

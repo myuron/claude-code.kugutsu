@@ -216,8 +216,14 @@ local function new_view(opts)
 end
 
 local function reset()
-  fake = { views = {}, procs = {}, commands = {}, sent = {}, decode = {} }
+  fake = { views = {}, procs = {}, commands = {}, sent = {}, decode = {}, pane_cwd = nil }
   kugutsu = {
+    pane = {
+      cwd = function(...)
+        assert(select("#", ...) == 0, "pane.cwd takes no arguments")
+        return fake.pane_cwd
+      end,
+    },
     view = {
       open = function(opts)
         assert(opts.kind == "chat" or opts.kind == "terminal", "kind")
@@ -389,6 +395,21 @@ test("new_tab opens a chat view, starts claude and sends initialize", function()
   eq(view.header.branch, "main", "branch")
   fake.commands[2].callback({ code = 0, stdout = "a.rs\nsrc/b.rs\n", stderr = "" })
   eq(#view.completions["@"], 2, "files")
+end)
+
+test("without cwd, a session starts in the active pane's directory", function()
+  local plugin = require("claude-code")
+  fake.pane_cwd = "/work/pane"
+  plugin.new_tab()
+  eq(fake.procs[1].opts.cwd, "/work/pane", "active pane")
+  plugin.new_tab({ cwd = "/work/given" })
+  eq(fake.procs[2].opts.cwd, "/work/given", "cwd wins")
+  fake.pane_cwd = nil
+  plugin.new_tab()
+  eq(fake.procs[3].opts.cwd, os.getenv("PWD"), "fallback")
+  kugutsu.pane = nil
+  plugin.new_tab()
+  eq(fake.procs[4].opts.cwd, os.getenv("PWD"), "older Kugutsu")
 end)
 
 test("setup rejects unknown and mistyped options", function()

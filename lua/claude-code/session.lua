@@ -27,6 +27,13 @@ local function expand(path)
   return path
 end
 
+-- Where the user is working: the active pane's directory (Kugutsu with `kugutsu.pane`), else
+-- Kugutsu's own working directory.
+local function default_cwd()
+  local pane = kugutsu.pane
+  return pane and pane.cwd and pane.cwd() or os.getenv("PWD")
+end
+
 -- `/home/me/x` -> `~/x`, for display.
 local function shorten(path)
   local h = home()
@@ -49,7 +56,7 @@ end
 function Session.open(opts)
   local self = setmetatable({
     opts = opts,
-    cwd = expand(opts.cwd) or os.getenv("PWD"),
+    cwd = expand(opts.cwd) or default_cwd(),
     mode = opts.permission_mode or "default",
     model = opts.model or "default",
     models = nil,
