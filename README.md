@@ -52,7 +52,7 @@ kugutsu.plugins.setup({
     args = {},                 -- extra arguments for every session
     model = nil,               -- e.g. "sonnet"; nil: Claude Code's default
     permission_mode = nil,     -- e.g. "acceptEdits"; nil: Claude Code's default
-    cwd = nil,                 -- working directory; nil: Kugutsu's working directory
+    cwd = nil,                 -- working directory; nil: the active pane's
     title = "Claude Code",     -- tab title
     editor = nil,              -- e.g. { "nvim" }; nil: $VISUAL, $EDITOR or vi
     max_files = 5000,          -- files offered for @
@@ -62,11 +62,12 @@ kugutsu.plugins.setup({
 
 Unknown options and options of the wrong type are errors.
 
+Without `cwd`, a session starts in the directory of the active pane (`kugutsu.pane.cwd()`). When that is unknown (e.g. the active pane is a chat view), it starts in Kugutsu's working directory.
+
 ## Limitations
 
 - `continue` and `resume` do not show the earlier messages; the conversation goes on from there.
 - `Ctrl-b` `r` (`reload_config`) stops the running sessions: Kugutsu kills the processes and detaches the chat tabs, which keep their messages but no longer work. Open the session again with `continue`.
-- New tabs start in Kugutsu's working directory, not the active pane's, unless `cwd` is given.
 - Messages of subagents are not shown; a subagent is one tool row.
 - Assistant text is shown when a message is complete, not token by token.
 
