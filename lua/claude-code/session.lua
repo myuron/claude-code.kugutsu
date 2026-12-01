@@ -63,6 +63,8 @@ function Session.open(opts)
     mode = opts.permission_mode or "default",
     model = opts.model or "default",
     models = nil,
+    -- model value -> whether it supports auto mode (`supportsAutoMode` in `initialize`)
+    auto_mode = nil,
     -- tool_use_id -> { id = item id (tool rows only), path = absolute path (edits) }
     tools = {},
     -- item id -> absolute path, for "Open in editor"
@@ -164,12 +166,10 @@ end
 
 -- The permission modes the selected model offers.
 function Session:modes()
-  for _, model in ipairs(self.models or {}) do
-    if model.value == self.model and model.auto_mode then
-      local modes = { table.unpack(MODES) }
-      modes[#modes + 1] = AUTO_MODE
-      return modes
-    end
+  if self.auto_mode and self.auto_mode[self.model] then
+    local modes = { table.unpack(MODES) }
+    modes[#modes + 1] = AUTO_MODE
+    return modes
   end
   return MODES
 end
@@ -321,17 +321,19 @@ function Session:on_initialize(response)
     self.view:set_completions("/", commands)
   end
 
-  local models = {}
+  -- The options are passed to `set_dropdowns` as they are, so they hold only `value` and `label`.
+  local models, auto_mode = {}, {}
   for _, model in ipairs(type(response.models) == "table" and response.models or {}) do
     if type(model) == "table" and transcript.first_line(model.value) then
       models[#models + 1] = {
         value = model.value,
         label = transcript.first_line(model.displayName) or model.value,
-        auto_mode = model.supportsAutoMode == true,
       }
+      auto_mode[model.value] = model.supportsAutoMode == true
     end
   end
   self.models = models
+  self.auto_mode = auto_mode
   if type(response.current_permission_mode) == "string" then
     self.mode = response.current_permission_mode
   end
