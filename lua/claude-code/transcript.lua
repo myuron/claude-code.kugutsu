@@ -265,4 +265,73 @@ function M.permission_input(name, input, cwd)
   return M.summary(name, input, cwd)
 end
 
+-- AskUserQuestion -----------------------------------------------------------------------------
+-- Claude Code asks with `input.questions` (each `question`, `header`, `options[].label`,
+-- `multiSelect`) and reads the answers from `updatedInput.answers`: question text -> label, or
+-- the text the user typed. This is the Agent SDK's format; Claude Code does not document it.
+
+-- The questions of an AskUserQuestion input that can be shown.
+function M.questions(input)
+  local questions = {}
+  local list = type(input) == "table" and input.questions
+  for _, question in ipairs(type(list) == "table" and list or {}) do
+    if type(question) == "table" and M.first_line(question.question) then
+      questions[#questions + 1] = question
+    end
+  end
+  return questions
+end
+
+-- Leave room for Other and Skip: a card has at most 9 options.
+local MAX_CHOICES = 7
+
+-- The `view:ask` request of one question, and what each option answers (see `question_answer`).
+function M.question_card(question)
+  local options, choices = {}, {}
+  local list = type(question.options) == "table" and question.options or {}
+  for _, option in ipairs(list) do
+    local label = type(option) == "table" and M.first_line(option.label)
+    if label and #options < MAX_CHOICES then
+      local description = type(option.description) == "string"
+        and option.description:match("^%s*(.-)%s*$")
+      options[#options + 1] = {
+        label = label,
+        description = description ~= "" and description or nil,
+      }
+      choices[#choices + 1] = { answer = option.label }
+    end
+  end
+  -- Other and Skip always have a description, so Kugutsu stacks the options.
+  options[#options + 1] = { label = "Other", description = "Type your own answer", message = true }
+  choices[#choices + 1] = { other = true }
+  options[#options + 1] = { label = "Skip", description = "Do not answer these questions" }
+  choices[#choices + 1] = { skip = true }
+  local title = M.first_line(question.question, 200)
+  -- A question cut to one line is shown in full under the title.
+  local full = question.question:match("^%s*(.-)%s*$")
+  return { title = title, description = full ~= title and full or nil, options = options }, choices
+end
+
+-- The answer for the picked option: the label as Claude wrote it, the typed text for Other (nil
+-- when there is none), or false for Skip.
+function M.question_answer(choices, option, message)
+  local choice = choices[option] or choices[#choices]
+  if choice.skip then
+    return false
+  elseif choice.other then
+    return message
+  end
+  return choice.answer
+end
+
+-- The input AskUserQuestion runs with once every question is answered.
+function M.answered_input(input, answers)
+  local answered = {}
+  for key, value in pairs(input) do
+    answered[key] = value
+  end
+  answered.answers = answers
+  return answered
+end
+
 return M

@@ -72,7 +72,8 @@ function Session.open(opts)
     -- control request id we sent -> { on_success, on_error }
     pending = {},
     next_request = 0,
-    -- request_id of a can_use_tool request -> id of its card
+    -- request_id of a can_use_tool request -> ids of its cards (one per question for
+    -- AskUserQuestion)
     asks = {},
     stderr = {},
     busy = false,
@@ -450,7 +451,7 @@ function Session:on_result(message)
   self:update_agent()
 end
 
--- Permission requests -------------------------------------------------------------------------
+-- Permission requests and questions ---------------------------------------------------------------
 
 function Session:on_control_request(id, request)
   if request.subtype ~= "can_use_tool" then
@@ -461,18 +462,26 @@ function Session:on_control_request(id, request)
     self:send(protocol.deny(id, "The chat view was closed."))
     return
   end
+  if request.tool_name == "AskUserQuestion" then
+    self:on_question(id, request)
+  else
+    self:on_permission(id, request)
+  end
+end
+
+function Session:on_permission(id, request)
   local name = type(request.tool_name) == "string" and request.tool_name or "tool"
   local options, actions = transcript.permission_options(request.permission_suggestions)
   local display = type(request.display_name) == "string" and request.display_name or name
-  local ask
-  ask = self.view:ask({
+  local cards = {}
+  cards[1] = self.view:ask({
     title = "Allow " .. display .. "?",
     tool = name,
     input = transcript.permission_input(name, request.input, self.cwd),
     description = type(request.description) == "string" and request.description or nil,
     options = options,
   }, function(option, message)
-    if self.asks[id] ~= ask then
+    if self.asks[id] ~= cards then
       return
     end
     self.asks[id] = nil
@@ -488,19 +497,76 @@ function Session:on_control_request(id, request)
     end
     self:update_agent()
   end)
-  self.asks[id] = ask
+  self.asks[id] = cards
   self:update_agent()
 end
 
+-- AskUserQuestion: one card per question, queued in order. Claude gets the answers once every
+-- question is answered; Skip on any card declines them all. Other without a message asks the
+-- question again, at the end of the queue.
+function Session:on_question(id, request)
+  local questions = transcript.questions(request.input)
+  if #questions == 0 then
+    self:send(protocol.deny(id, "No questions to answer."))
+    return
+  end
+  local cards, answers, left = {}, {}, #questions
+
+  local function finish()
+    self.asks[id] = nil
+    self:update_agent()
+  end
+
+  local function show(question)
+    local card, choices = transcript.question_card(question)
+    cards[#cards + 1] = self.view:ask(card, function(option, message)
+      if self.asks[id] ~= cards then
+        return
+      end
+      local answer = transcript.question_answer(choices, option, message)
+      if answer == false then
+        self:cancel_cards(cards)
+        self:send(protocol.deny(id, "The user declined to answer the questions."))
+        finish()
+      elseif answer == nil then
+        -- Other without a message: ask again.
+        show(question)
+      else
+        answers[question.question] = answer
+        left = left - 1
+        if left == 0 then
+          self:send(protocol.allow(id, transcript.answered_input(request.input, answers)))
+          finish()
+        end
+      end
+    end)
+  end
+
+  for _, question in ipairs(questions) do
+    show(question)
+  end
+  self.asks[id] = cards
+  self:update_agent()
+end
+
+-- Removes the cards of a request; an answered one is ignored by the view. After the view is
+-- closed its cards are gone already.
+function Session:cancel_cards(cards)
+  if self.closed then
+    return
+  end
+  for _, card in ipairs(cards) do
+    self.view:cancel_ask(card)
+  end
+end
+
 function Session:on_cancel(id)
-  local ask = self.asks[id]
-  if not ask then
+  local cards = self.asks[id]
+  if not cards then
     return
   end
   self.asks[id] = nil
-  if not self.closed then
-    self.view:cancel_ask(ask)
-  end
+  self:cancel_cards(cards)
   self:update_agent()
 end
 
@@ -615,8 +681,8 @@ function Session:on_exit(code)
   if self.closed then
     return
   end
-  for id, ask in pairs(self.asks) do
-    self.view:cancel_ask(ask)
+  for id, cards in pairs(self.asks) do
+    self:cancel_cards(cards)
     self.asks[id] = nil
   end
   self:working(nil)
