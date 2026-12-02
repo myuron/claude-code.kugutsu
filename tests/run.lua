@@ -149,6 +149,12 @@ function View:ask(request, callback)
   assert(#request.options >= 1 and #request.options <= 9, "ask: 1 to 9 options")
   for i, option in ipairs(request.options) do
     no_newline(option.label, string.format("ask.options[%d].label", i))
+    -- Kugutsu draws a description under the label; it must not be empty.
+    assert(
+      option.description == nil
+        or (type(option.description) == "string" and option.description:match("%S")),
+      string.format("ask.options[%d].description must be a non-empty string", i)
+    )
   end
   self.next_ask = self.next_ask + 1
   local id = self.next_ask
@@ -698,6 +704,172 @@ test("deny sends the message, and a cancelled request removes the card", functio
   eq(next(view.asks), nil, "card removed")
 end)
 
+local QUESTIONS = {
+  {
+    question = "Which color?",
+    header = "Color",
+    options = { { label = "Red", description = "warm" }, { label = "Blue" } },
+    multiSelect = false,
+  },
+  {
+    question = "Which fruit?",
+    header = "Fruit",
+    options = { { label = "Apple" }, { label = "Banana" } },
+    multiSelect = false,
+  },
+}
+
+local function ask_questions(proc, id, questions)
+  emit(proc, {
+    type = "control_request",
+    request_id = id,
+    request = {
+      subtype = "can_use_tool",
+      tool_name = "AskUserQuestion",
+      display_name = "AskUserQuestion",
+      input = { questions = questions or QUESTIONS },
+      tool_use_id = "toolu_q",
+    },
+  })
+end
+
+-- The asks of a view in the order they were made.
+local function asks_in_order(view)
+  local ids = {}
+  for id in pairs(view.asks) do
+    ids[#ids + 1] = id
+  end
+  table.sort(ids)
+  local asks = {}
+  for i, id in ipairs(ids) do
+    asks[i] = view.asks[id]
+  end
+  return asks
+end
+
+local function labels_of(ask)
+  local labels = {}
+  for _, option in ipairs(ask.request.options) do
+    labels[#labels + 1] = option.label
+  end
+  return table.concat(labels, " | ")
+end
+
+test("AskUserQuestion shows one card per question and answers with the choices", function()
+  local _, view, proc = open()
+  view.opts.on_submit("ask me", {})
+  ask_questions(proc, "q1")
+  local asks = asks_in_order(view)
+  eq(#asks, 2, "one card per question")
+  eq(view.agent.state, "blocked", "blocked")
+  eq(asks[1].request.title, "Which color?", "title")
+  eq(asks[1].request.tool, nil, "no tool name")
+  eq(asks[1].request.input, nil, "no code")
+  eq(labels_of(asks[1]), "Red | Blue | Other | Skip", "options")
+  -- Options with a description are stacked; Other and Skip always have one.
+  eq(asks[1].request.options[1].description, "warm", "description of a choice")
+  eq(asks[1].request.options[2].description, nil, "a choice without one")
+  assert(asks[1].request.options[3].description, "Other is described")
+  assert(asks[1].request.options[4].description, "Skip is described")
+  eq(asks[1].request.options[3].message, true, "Other asks for a message")
+  eq(asks[1].request.options[4].message, nil, "Skip does not")
+
+  local sent = #fake.sent
+  asks[1].callback(2)
+  eq(#fake.sent, sent, "nothing sent before every question is answered")
+  eq(view.agent.state, "blocked", "still blocked")
+  asks[2].callback(3, "Durian")
+  local response = last_sent().response
+  eq(response.request_id, "q1", "request id")
+  eq(response.response.behavior, "allow", "allow")
+  eq(response.response.updatedInput.questions, QUESTIONS, "questions passed back")
+  eq(response.response.updatedInput.answers["Which color?"], "Blue", "label answer")
+  eq(response.response.updatedInput.answers["Which fruit?"], "Durian", "typed answer")
+  eq(view.agent.state, "working", "working again")
+end)
+
+test("Skip denies the questions and removes the other cards", function()
+  local _, view, proc = open()
+  view.opts.on_submit("ask me", {})
+  ask_questions(proc, "q2")
+  local asks = asks_in_order(view)
+  asks[1].callback(4)
+  eq(last_sent().response.response.behavior, "deny", "deny")
+  eq(last_sent().response.request_id, "q2", "request id")
+  eq(next(view.asks), nil, "remaining card removed")
+  eq(view.agent.state, "working", "not blocked")
+end)
+
+test("Other without a message asks the question again", function()
+  local _, view, proc = open()
+  ask_questions(proc, "q3", { QUESTIONS[1] })
+  local sent = #fake.sent
+  only_ask(view).callback(3, nil)
+  eq(#fake.sent, sent, "nothing sent")
+  local again = only_ask(view)
+  eq(again.request.title, "Which color?", "same question")
+  again.callback(1)
+  eq(last_sent().response.response.updatedInput.answers["Which color?"], "Red", "answered")
+end)
+
+test("Skip after an answer sends only a deny; other requests keep their cards", function()
+  local _, view, proc = open()
+  emit(proc, {
+    type = "control_request",
+    request_id = "p9",
+    request = { subtype = "can_use_tool", tool_name = "Bash", input = { command = "ls" } },
+  })
+  ask_questions(proc, "q6")
+  local asks = asks_in_order(view)
+  local first = asks[2].callback
+  first(1)
+  asks[3].callback(4)
+  eq(last_sent().response.response.behavior, "deny", "deny")
+  eq(last_sent().response.response.updatedInput, nil, "no answers")
+  local ask = only_ask(view)
+  eq(ask.request.tool, "Bash", "permission card kept")
+  eq(view.agent.state, "blocked", "still blocked by the permission card")
+end)
+
+test("a re-asked question goes to the end, and stale callbacks are ignored", function()
+  local _, view, proc = open()
+  ask_questions(proc, "q7")
+  local asks = asks_in_order(view)
+  asks[1].callback(3, nil)
+  asks = asks_in_order(view)
+  eq(asks[1].request.title, "Which fruit?", "the next question first")
+  eq(asks[2].request.title, "Which color?", "then the re-asked one")
+
+  local stale_id, stale = next(view.asks)
+  emit(proc, { type = "control_cancel_request", request_id = "q7" })
+  eq(next(view.asks), nil, "cancelled")
+  local sent = #fake.sent
+  -- A card answered after its request is gone does nothing.
+  view.asks[stale_id] = stale
+  stale.callback(1)
+  eq(#fake.sent, sent, "nothing sent")
+end)
+
+test("AskUserQuestion without questions is denied", function()
+  local _, view, proc = open()
+  ask_questions(proc, "q8", { { header = "no question" } })
+  eq(last_sent().response.response.behavior, "deny", "deny")
+  eq(last_sent().response.response.message, "No questions to answer.", "message")
+  eq(next(view.asks), nil, "no card")
+end)
+
+test("question cards go away on cancel and on exit", function()
+  local _, view, proc = open()
+  ask_questions(proc, "q4")
+  emit(proc, { type = "control_cancel_request", request_id = "q4" })
+  eq(next(view.asks), nil, "cancelled")
+  eq(view.agent.state, "idle", "not blocked")
+
+  ask_questions(proc, "q5")
+  proc.opts.on_exit(0)
+  eq(next(view.asks), nil, "removed on exit")
+end)
+
 test("unknown control requests are answered with an error", function()
   local _, _, proc = open()
   emit(
@@ -805,6 +977,53 @@ test("transcript helpers", function()
   eq(t.context({ input_tokens = 500 }, 1000), 0.5, "context")
   eq(t.context({ input_tokens = 5000 }, 1000), 1, "clamped")
   eq(t.context(nil, 1000), nil, "no usage")
+end)
+
+test("question helpers", function()
+  local t = require("claude-code.transcript")
+  eq(#t.questions({ questions = { { question = "A?" }, { header = "x" }, "junk" } }), 1, "valid")
+  eq(#t.questions(nil), 0, "no input")
+
+  local request, choices = t.question_card({
+    question = "Pick\none",
+    options = {
+      { label = "  A  ", description = "  " },
+      { description = "no label" },
+      { label = "B", description = " about B " },
+    },
+  })
+  eq(request.title, "Pick", "title is one line")
+  eq(request.description, "Pick\none", "full question under the title")
+  eq(t.question_card({ question = " Short? " }).description, nil, "no description when it fits")
+  eq(labels_of({ request = request }), "A | B | Other | Skip", "options")
+  eq(request.options[1].description, nil, "a blank description is left out")
+  eq(request.options[2].description, "about B", "description trimmed")
+  local odd = t.question_card({
+    question = "Q",
+    options = { { label = "N", description = 1 }, { label = "M", description = " a\nb " } },
+  })
+  eq(odd.options[1].description, nil, "a non-string description is left out")
+  eq(odd.options[2].description, "a\nb", "inner newlines kept")
+  eq(t.question_answer(choices, 1), "  A  ", "the label as Claude wrote it")
+  eq(t.question_answer(choices, 3, "typed"), "typed", "other")
+  eq(t.question_answer(choices, 3, nil), nil, "other without a message")
+  eq(t.question_answer(choices, 4), false, "skip")
+
+  local many = {}
+  for i = 1, 12 do
+    many[i] = { label = "o" .. i }
+  end
+  request = t.question_card({ question = "Q", options = many })
+  eq(#request.options, 9, "at most 9 options")
+  eq(request.options[8].label, "Other", "Other kept")
+  eq(request.options[9].label, "Skip", "Skip kept")
+
+  local input = { questions = { { question = "Q" } }, metadata = { source = "x" } }
+  local answered = t.answered_input(input, { Q = "A" })
+  eq(answered.questions, input.questions, "questions")
+  eq(answered.answers.Q, "A", "answers")
+  eq(answered.metadata, input.metadata, "other fields kept")
+  eq(input.answers, nil, "input not changed")
 end)
 
 -- Runner -------------------------------------------------------------------------------------

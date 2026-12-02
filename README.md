@@ -4,6 +4,7 @@ Use [Claude Code](https://claude.com/claude-code) in a chat tab of [Kugutsu](htt
 
 - The conversation, with tool calls as collapsed rows, edits as diffs and the todo list as a checklist
 - Permission requests as cards: allow, always allow (the suggestions Claude Code offers), or deny and tell Claude what to do instead. Number keys pick an option
+- Questions from Claude (`AskUserQuestion`) as cards, one per question with the options and their descriptions stacked: pick one, type your own answer with **Other**, or **Skip** to decline
 - A multi-line input with `/` commands and `@` files (from `git ls-files`) as chips
 - The permission mode (`Shift-Tab` cycles) and the model (`Alt-p`) as dropdowns, switched without restarting
 - Esc or the stop button interrupts
